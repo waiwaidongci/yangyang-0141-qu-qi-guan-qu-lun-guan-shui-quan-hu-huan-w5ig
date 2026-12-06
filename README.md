@@ -46,6 +46,7 @@ docker compose exec -T backend python -m scripts.seed_demo
 | `GET /api/canals/{canal_code}/plots` | 内部查授权体积、保留底线和即时余额 |
 | `GET /api/gauges/{canal_code}/observations` 和 `POST /api/gauges/observations` | 查同渠历史量测及补录量水票 |
 | `POST /api/exchanges` 和 `POST /api/exchanges/{code}/consents` | 草拟契约并将回执绑定到该契约的当事地块 |
+| `POST /api/canals/{canal_code}/trial-releases` | 同渠每日一单：从待换班次挑一个开度试放，返回试放单与计算作业 |
 | `POST /api/exchanges/{code}/forecast` 和 `GET /api/jobs/{job_id}` | 请求最新量水估算、查询样本摘要和测试误差 |
 | `POST /api/exchanges/{code}/review` | 审签或拒签，签发时一并写两条守恒分录 |
 | `GET /api/exchanges/{code}` | 查内部契约档案或已签发的公共分录 |
@@ -53,6 +54,12 @@ docker compose exec -T backend python -m scripts.seed_demo
 ## 量水估算
 
 历史读数按量测时间排序。按时间用前 80% 拟合，其余作为留出集。标准化在每次拟合内部完成。Elastic Net 的 `alpha` 为 0.025、L1 比例为 0.45。对照基线以训练流量中位数预测留出集，签发时要求模型 MAE 不高于对照。最后用该支渠两班开始前的全部合格量测重拟合，按“预测流量（L/s）乘班次秒数除以 1000”得可交换立方米，四舍五入到 0.01。少于 20 笔、任一原始维度少于三种读数、班次数据越过训练列值范围或重新补录使队列结果过期都会阻止使用旧估算。结果含训练样本 SHA-256 和各特征标准化后的系数。
+
+## 试放单
+
+同渠每天开闸前只够试放一次：同一支渠在同一自然日只能登记一张试放单。调度员或审签岗刷新估算时，系统从待换班次（仍处于草拟阶段契约的两个班次）里挑出能让最多地块判清余量的开度登记试放单；地块数相同再比覆盖的契约数，仍相同取较小开度。两岗同时提交只领到同一张试放单，领单后不改开度——重复提交返回已登记的开度与作业号。
+
+计算作业按执行时同渠全部合格量测拟合，迟到的量测记录归原单。作业结果含留出期流量误差（`holdout_mae_lps`）与对照基线，并逐地块给出预计余额、与保留量的差额及误差带：差额绝对值大于误差带视为判清，可据此说明选该开度能帮哪些地块判清余量。试放单只用于判清余量，不替代契约签发前的交割预测；迟到的量测使样本摘要过期时，受影响的草约仍须先用实测重算再签，已签契约仍按原水量交割。
 
 ## 开发和配置
 
@@ -66,6 +73,6 @@ docker compose exec -T backend python -m scripts.seed_demo
 
 `backend/domain` 按闸门名册、量测、换班及交割分工，`backend/migrations` 维护关系约束，`backend/foundation` 维护认证、事务和 worker 作业。可改 .env 中的 `COMPOSE_PROJECT_NAME`、`GATEWAY_PORT`、`BACKEND_PORT`、`DB_PORT`、`DB_PASSWORD`、`JWT_SECRET`、`SEED_DEMO`。共享环境应关闭演示 seed 并设置新密钥。宿主机运行独立 API 时，安装 `backend/requirements.txt`，设置本机可达的 `DATABASE_URL`、`REDIS_URL` 和 `JWT_SECRET` 后，在 backend 目录启动 `uvicorn app:app` 与 `python -m worker`。worker 需对 `/var/lib/workbench` 有写权限。迁移随 API 启动执行。
 
-枚举中，`operator/reviewer/viewer` 声明在 `foundation/auth.py` 和 `000_foundation.sql`。`draft/signed/refused` 存在于 `140_turn_exchange.sql`、`exchange_agreement.py`、`exchange_review.py`。`accepted/declined` 声明在 `exchange_forms.py`、`140_turn_exchange.sql`，并由 `party_consents.py` 验证。审签输入 `sign/refuse` 在 `exchange_forms.py` 定义。
+枚举中，`operator/reviewer/viewer` 声明在 `foundation/auth.py` 和 `000_foundation.sql`。`draft/signed/refused` 存在于 `140_turn_exchange.sql`、`exchange_agreement.py`、`exchange_review.py`。`accepted/declined` 声明在 `exchange_forms.py`、`140_turn_exchange.sql`，并由 `party_consents.py` 验证。审签输入 `sign/refuse` 在 `exchange_forms.py` 定义。试放单结构声明在 `180_trial_release.sql` 与 `domain/trial_release.py`。
 
 许可证见 [LICENSE](LICENSE)。

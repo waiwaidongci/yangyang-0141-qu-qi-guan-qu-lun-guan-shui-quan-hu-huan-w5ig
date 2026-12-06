@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends
 
 from domain import canal_registry as registry
 from domain.canal_forms import CanalCode, GateTurnInput
+from domain.trial_release import issue_trial_release
 from foundation.auth import require
 from foundation.db import transaction
 
@@ -30,3 +31,9 @@ def list_turns(canal_code: CanalCode, actor=Depends(require())):
 def post_turn(data: GateTurnInput, actor=Depends(require("operator"))):
     with transaction() as conn:
         return registry.schedule_turn(conn, data)
+
+
+@router.post("/{canal_code}/trial-releases", status_code=202)
+def post_trial_release(canal_code: CanalCode, actor=Depends(require("operator", "reviewer"))):
+    with transaction() as conn:
+        return issue_trial_release(conn, canal_code, actor)
